@@ -1,0 +1,679 @@
+---
+output:
+  pdf_document:
+    latex_engine: xelatex
+    number_sections: true
+    toc: false
+    fig_caption: true
+    keep_tex: false
+fontsize: 11pt
+geometry: margin=2.2cm
+lang: fr
+header-includes:
+  - \usepackage{amsmath}
+  - \usepackage{float}
+  - \usepackage{placeins}
+  - \usepackage{fancyhdr}
+  - \usepackage{colortbl}
+  - \usepackage{xcolor}
+  - \usepackage{array}
+  - \usepackage{caption}
+  - \usepackage{etoolbox}
+  - \usepackage{needspace}
+  - \AtBeginEnvironment{Highlighting}{\footnotesize}
+  - \captionsetup{font=small, labelfont=bf, justification=centering, skip=6pt}
+  - \definecolor{tunisie}{HTML}{D55E00}
+  - \definecolor{grisentete}{HTML}{EEF2F5}
+  - \definecolor{cadretitre}{HTML}{1F3A52}
+  - \pagestyle{fancy}
+  - \fancyhf{}
+  - '\fancyhead[L]{\small\textcolor{gray}{Tunisie vs monde : CO2, énergie et développement}}'
+  - \fancyhead[R]{\small\textcolor{gray}{BAROUNI RAHMA — DS1}}
+  - \fancyfoot[C]{\small\thepage}
+  - \renewcommand{\headrulewidth}{0.4pt}
+  - \renewcommand{\footrulewidth}{0pt}
+  - \setlength{\headheight}{14pt}
+  - \AtBeginDocument{\renewcommand{\tablename}{Tableau}}
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(
+  echo = FALSE,
+  message = FALSE,
+  warning = FALSE,
+  fig.align = "center",
+  fig.pos = "H",
+  out.width = "92%"
+)
+
+library(readr)
+library(dplyr)
+library(tidyr)
+library(scales)
+library(stringr)
+library(knitr)
+
+# --- Lecture des tableaux figés (tables/) ------------------------------------
+t_na_all   <- read_csv("tables/01_valeurs_manquantes.csv", show_col_types = FALSE)
+t_na_trait <- read_csv("tables/02_traitement_na.csv", show_col_types = FALSE)
+t_tunisie  <- read_csv("tables/03_serie_tunisie.csv", show_col_types = FALSE)
+t_comp     <- read_csv("tables/04_comparaison_pays.csv", show_col_types = FALSE)
+t_dec      <- read_csv("tables/05_tunisie_decennies.csv", col_types = cols(decennie = col_character()), show_col_types = FALSE)
+t_ind      <- read_csv("tables/06_indicateurs_tunisie.csv", show_col_types = FALSE)
+t_grp      <- read_csv("tables/07_stats_groupes_2022.csv", show_col_types = FALSE)
+t_corr     <- read_csv("tables/08_correlation_2022.csv", show_col_types = FALSE)
+t_src      <- read_csv("tables/09_sources_decennies.csv", col_types = cols(decennie = col_character()), show_col_types = FALSE)
+
+# --- Lecture de la copie locale figée (donnees/) pour métadonnées & vérifications
+fichier_donnees <- "donnees/owid-co2-data.csv"
+date_donnees    <- "10/12/2026"
+co2_brut        <- read_csv(fichier_donnees, show_col_types = FALSE, progress = FALSE)
+
+annee_debut <- min(t_tunisie$year)
+annee_fin   <- max(t_tunisie$year)
+annee_ref   <- 1990L
+annee_charbon_ref <- 2004L
+annee_debut_2020  <- 2020L
+seuil_ecart_mt    <- 0.5
+seuil_faible_co2  <- 1
+seuil_eleve_fn    <- 4.7
+
+n_brut_lignes <- nrow(co2_brut)
+n_brut_cols   <- ncol(co2_brut)
+annee_brut_min <- min(co2_brut$year)
+annee_brut_max <- max(co2_brut$year)
+n_agregats_brut <- sum(is.na(co2_brut$iso_code))
+
+pays_maghreb <- c("Algeria", "Morocco", "Libya", "Mauritania")
+pays_maghreb_med <- setdiff(pays_maghreb, "Mauritania")
+pays_mediterranee <- c("Egypt", "Spain", "France", "Italy", "Greece", "Turkey",
+                       "Lebanon", "Israel", "Syria", "Albania", "Montenegro",
+                       "Croatia", "Bosnia and Herzegovina", "Slovenia", "Malta",
+                       "Cyprus")
+
+pays_clean <- co2_brut %>%
+  filter(!is.na(iso_code), year >= annee_debut, year <= annee_fin) %>%
+  mutate(
+    pib_hab = gdp / population,
+    groupe = case_when(
+      country == "Tunisia"           ~ "Tunisie",
+      country %in% pays_maghreb      ~ "Maghreb",
+      country %in% pays_mediterranee ~ "Méditerranée",
+      TRUE                           ~ "Reste du monde"
+    ),
+    groupe = factor(groupe, levels = c("Tunisie", "Maghreb", "Méditerranée", "Reste du monde"))
+  )
+
+n_lignes_nettoyees <- nrow(pays_clean)
+n_pays_nettoyes    <- n_distinct(pays_clean$country)
+
+pays_med_clean <- pays_clean %>%
+  filter(country == "Tunisia" | country %in% pays_maghreb_med |
+           country %in% pays_mediterranee)
+n_pays_med <- n_distinct(pays_med_clean$country)
+
+# Vérification chiffrée de la règle NA = 0 pour les sources
+ecart_sources <- pays_clean %>%
+  mutate(
+    somme = coalesce(coal_co2, 0) + coalesce(oil_co2, 0) +
+            coalesce(gas_co2, 0) + coalesce(cement_co2, 0) +
+            coalesce(flaring_co2, 0) + coalesce(other_industry_co2, 0),
+    ecart = somme - co2
+  ) %>%
+  filter(!is.na(ecart)) %>%
+  summarise(
+    ecart_median = median(ecart),
+    part_ecart_faible = 100 * mean(abs(ecart) < 0.5)
+  )
+
+# Écart-type par groupe en 2022 (pour enrichir le tableau 07)
+sd_groupes_2022 <- pays_clean %>%
+  filter(year == annee_fin, !is.na(co2_per_capita)) %>%
+  group_by(groupe) %>%
+  summarise(ecart_type = sd(co2_per_capita), .groups = "drop") %>%
+  mutate(groupe = as.character(groupe))
+
+t_grp_complet <- t_grp %>%
+  left_join(sd_groupes_2022, by = "groupe")
+
+# Indicateurs complémentaires issus directement des données
+seuil_monde_2022 <- t_tunisie$co2_hab_monde[t_tunisie$year == annee_fin]
+co2_hab_tn_1960  <- t_tunisie$co2_per_capita[t_tunisie$year == 1960]
+co2_hab_tn_1990  <- t_tunisie$co2_per_capita[t_tunisie$year == 1990]
+co2_hab_tn_2022  <- t_tunisie$co2_per_capita[t_tunisie$year == annee_fin]
+co2_tot_tn_1960  <- t_tunisie$co2[t_tunisie$year == 1960]
+co2_tot_tn_2022  <- t_tunisie$co2[t_tunisie$year == annee_fin]
+pib_hab_tn_1960  <- t_tunisie$pib_hab[t_tunisie$year == 1960]
+pib_hab_tn_2022  <- t_tunisie$pib_hab[t_tunisie$year == annee_fin]
+pic_tn_val        <- max(t_tunisie$co2_per_capita, na.rm = TRUE)
+pic_tn_annee      <- t_tunisie$year[which.max(t_tunisie$co2_per_capita)]
+pib_hab_tn_pic    <- t_tunisie$pib_hab[t_tunisie$year == pic_tn_annee]
+ecart_pic_2022_tn <- pic_tn_val - co2_hab_tn_2022
+ecart_pic_2022_pct <- 100 * ecart_pic_2022_tn / pic_tn_val
+part_foss_tn_2022 <- 100 * t_tunisie$part_fossiles[t_tunisie$year == annee_fin]
+ratio_tn_1960    <- t_tunisie$ratio_tunisie_monde[t_tunisie$year == 1960]
+ratio_tn_2022    <- t_tunisie$ratio_tunisie_monde[t_tunisie$year == annee_fin]
+
+# Charbon résiduel Tunisie après 2004
+charbon_res <- t_tunisie %>%
+  filter(!is.na(coal_co2), coal_co2 > 0, year > 2004) %>%
+  arrange(year)
+
+# Parts précises en 1990 et 2022 (années ponctuelles, distinctes des décennies)
+part_gaz_1990     <- 100 * t_tunisie$co2_gaz[t_tunisie$year == 1990] / t_tunisie$co2[t_tunisie$year == 1990]
+part_gaz_2022     <- 100 * t_tunisie$co2_gaz[t_tunisie$year == annee_fin] / t_tunisie$co2[t_tunisie$year == annee_fin]
+part_petrole_1990 <- 100 * t_tunisie$co2_petrole[t_tunisie$year == 1990] / t_tunisie$co2[t_tunisie$year == 1990]
+part_petrole_2022 <- 100 * t_tunisie$co2_petrole[t_tunisie$year == annee_fin] / t_tunisie$co2[t_tunisie$year == annee_fin]
+part_ciment_2022  <- 100 * t_tunisie$co2_ciment[t_tunisie$year == annee_fin] / t_tunisie$co2[t_tunisie$year == annee_fin]
+
+# Stats figure 4 (haltères 1990 vs 2022)
+noms_fr <- c(
+  "Tunisia" = "Tunisie", "Algeria" = "Algérie", "Morocco" = "Maroc",
+  "Libya" = "Libye", "Mauritania" = "Mauritanie", "Egypt" = "Égypte",
+  "Spain" = "Espagne", "France" = "France", "Italy" = "Italie",
+  "Greece" = "Grèce", "Turkey" = "Turquie", "Lebanon" = "Liban",
+  "Israel" = "Israël", "Syria" = "Syrie", "Albania" = "Albanie",
+  "Montenegro" = "Monténégro", "Croatia" = "Croatie",
+  "Bosnia and Herzegovina" = "Bosnie-Herzégovine", "Slovenia" = "Slovénie",
+  "Malta" = "Malte", "Cyprus" = "Chypre"
+)
+fig4_df <- pays_med_clean %>%
+  filter(year %in% c(1990, annee_fin), !is.na(co2_per_capita)) %>%
+  select(country, year, co2_per_capita) %>%
+  pivot_wider(names_from = year, values_from = co2_per_capita) %>%
+  filter(!is.na(`1990`), !is.na(`2022`)) %>%
+  mutate(diff = `2022` - `1990`, nom_fr = unname(noms_fr[country]))
+n_fig4        <- nrow(fig4_df)
+n_baisse_fig4 <- sum(fig4_df$diff < 0)
+n_hausse_fig4 <- sum(fig4_df$diff >= 0)
+liste_baisse_fig4 <- fig4_df %>% filter(diff < 0) %>% arrange(diff) %>% pull(nom_fr)
+liste_hausse_fig4 <- fig4_df %>% filter(diff >= 0) %>% arrange(desc(diff)) %>% pull(nom_fr)
+
+# Stats figure 5 (min / max 2022)
+fig5_df <- pays_clean %>%
+  filter(year == annee_fin, !is.na(co2_per_capita), co2_per_capita > 0)
+min_2022 <- min(fig5_df$co2_per_capita)
+max_2022 <- max(fig5_df$co2_per_capita)
+
+# Stats figure 6 (heatmap décennies pourtour méditerranéen)
+med_dec_moy <- pays_med_clean %>%
+  mutate(dec = paste0(floor(year / 10) * 10, "s")) %>%
+  group_by(country, dec) %>%
+  summarise(m = mean(co2_per_capita, na.rm = TRUE), .groups = "drop")
+dec_pic <- function(pays_en) {
+  med_dec_moy %>% filter(country == pays_en) %>% slice_max(m, n = 1, with_ties = FALSE)
+}
+pic_dec_libye   <- dec_pic("Libya")
+pic_dec_france  <- dec_pic("France")
+pic_dec_italie  <- dec_pic("Italy")
+pic_dec_espagne <- dec_pic("Spain")
+pic_dec_grece   <- dec_pic("Greece")
+
+dec_sans_s <- function(d) sub("s$", "", d)
+
+med_comp_tn_2022 <- pays_med_clean %>%
+  filter(year == annee_fin, country != "Tunisia", !is.na(co2_per_capita))
+n_med_hors_tn     <- nrow(med_comp_tn_2022)
+n_med_sup_tn_2022 <- sum(med_comp_tn_2022$co2_per_capita > co2_hab_tn_2022)
+
+med_max_fin <- pays_med_clean %>%
+  filter(year == annee_fin, country != "Tunisia", !is.na(co2_per_capita)) %>%
+  slice_max(co2_per_capita, n = 1, with_ties = FALSE)
+pays_med_max_fr  <- unname(noms_fr[med_max_fin$country])
+co2_med_max_fin  <- med_max_fin$co2_per_capita
+ratio_med_max_fin <- co2_med_max_fin / co2_hab_tn_2022
+
+# Corrélation 2022
+r_pearson_niv <- t_corr$coefficient[t_corr$methode == "Pearson (niveaux)"]
+r_spearman    <- t_corr$coefficient[t_corr$methode == "Spearman (rangs)"]
+r_pearson_log <- t_corr$coefficient[t_corr$methode == "Pearson (log10)"]
+n_corr_2022   <- t_corr$n_pays[1]
+
+# Valeurs pays voisins issues de 04_comparaison_pays.csv
+val_pays <- function(nom, col) {
+  t_comp[[col]][t_comp$nom_fr == nom][1]
+}
+
+# --- Fonctions de formatage et tableaux LaTeX à grille complète ------------
+fr <- function(x, dec = 2) {
+  format(round(x, dec), decimal.mark = ",", nsmall = dec, big.mark = " ", trim = TRUE)
+}
+
+fr_int <- function(x) {
+  format(round(x, 0), big.mark = " ", trim = TRUE)
+}
+
+echapper_latex <- function(x) {
+  x <- as.character(x)
+  x <- gsub("\\\\", "\\\\textbackslash{}", x)
+  x <- gsub("([%&_#$])", "\\\\\\1", x, perl = TRUE)
+  x
+}
+
+tab_grille <- function(df, caption, col_spec, col_names = names(df), font_cmd = "\\small") {
+  entete <- paste(paste0("\\textbf{", echapper_latex(col_names), "}"), collapse = " & ")
+  lignes <- apply(df, 1, function(row) {
+    paste(echapper_latex(row), collapse = " & ")
+  })
+  corps <- paste0(lignes, " \\\\ \\hline", collapse = "\n")
+
+  cat(
+    "\\begin{table}[H]\n",
+    "\\centering\n",
+    font_cmd, "\n",
+    "\\renewcommand{\\arraystretch}{1.22}\n",
+    "\\caption{", echapper_latex(caption), "}\n",
+    "\\begin{tabular}{", col_spec, "}\n",
+    "\\hline\n",
+    "\\rowcolor{grisentete}\n",
+    entete, " \\\\ \\hline\n",
+    corps, "\n",
+    "\\end{tabular}\n",
+    "\\end{table}\n",
+    sep = ""
+  )
+}
+```
+
+\begin{titlepage}
+\centering
+\vspace*{1.5cm}
+
+{\large\textsc{Formation Data Science 1 (DS1)}\par}
+\vspace{0.3cm}
+{\normalsize Module : Atelier Statistique R \par}
+
+\vspace{2.2cm}
+\textcolor{cadretitre}{\rule{\textwidth}{1.5pt}}
+\vspace{0.6cm}
+
+{\Huge\bfseries\textcolor{cadretitre}{Tunisie vs monde : CO2, énergie et développement}\par}
+\vspace{0.5cm}
+{\Large\itshape Trajectoire des émissions de CO2, lien avec la croissance économique et évolution du mix énergétique depuis `r annee_debut`\par}
+
+\vspace{0.6cm}
+\textcolor{cadretitre}{\rule{\textwidth}{1.5pt}}
+
+\vspace{2.5cm}
+\begin{tabular}{|>{\raggedright\arraybackslash}p{5.2cm}|>{\raggedright\arraybackslash}p{7.5cm}|}
+\hline
+\rowcolor{grisentete}
+\textbf{Informations} & \textbf{Détails du projet} \\ \hline
+Étudiante & BAROUNI RAHMA \\ \hline
+Niveau & DS1 \\ \hline
+Module & Atelier Statistique R \\ \hline
+Année universitaire & 2026 / 2027 \\ \hline
+Source des données & Our World in Data (CO2 and Greenhouse Gas Emissions) \\ \hline
+Date des données figées & `r date_donnees` (fenêtre `r annee_debut`--`r annee_fin`) \\ \hline
+\end{tabular}
+
+\vfill
+\end{titlepage}
+
+\newpage
+\tableofcontents
+\newpage
+
+# Introduction
+
+La transition climatique impose de comprendre comment les économies produisent et transforment leur énergie au fil de leur développement. Si l'essor économique s'est historiquement accompagné d'une hausse des combustibles fossiles, les trajectoires divergent fortement selon les régions du monde et le niveau de richesse atteint.
+
+L'objectif de ce projet est de situer la **Tunisie** dans son environnement régional et mondial sur le plan des émissions de dioxyde de carbone ($\text{CO}_2$). Nous cherchons à répondre à la problématique suivante : *où se situe la Tunisie, par rapport au Maghreb, à la Méditerranée et au monde, dans la relation entre développement économique et émissions de $\text{CO}_2$, et quelle est sa trajectoire énergétique ?* Cette problématique se décline en trois questions :
+
+1. Comment ont évolué les émissions tunisiennes depuis `r annee_debut` en comparaison avec ses voisins ?
+2. Quel lien existe-t-il entre le PIB par habitant et les émissions de $\text{CO}_2$ par habitant ?
+3. Comment se répartissent les émissions tunisiennes par source d'énergie (charbon, pétrole, gaz, ciment) et comment ce mix a-t-il évolué ?
+
+L'étude s'appuie sur le jeu de données *Our World in Data — CO2 and Greenhouse Gas Emissions*, téléchargé et figé localement le **`r date_donnees`**. Le fichier brut rassemble **`r fr_int(n_brut_lignes)` lignes** et **`r n_brut_cols` colonnes** couvrant la période **`r annee_brut_min`–`r annee_brut_max`**. Nous mobilisons principalement les variables d'identification (`country`, `year`, `iso_code`), de démographie et de richesse (`population`, `gdp`), d'émissions totales et par habitant (`co2`, `co2_per_capita`) ainsi que les émissions par source (`coal_co2`, `oil_co2`, `gas_co2`, `cement_co2`, `flaring_co2`, `other_industry_co2`).
+
+La suite du rapport présente d'abord la méthodologie de préparation et d'analyse des données (section 2), puis les résultats statistiques et graphiques organisés selon les trois questions de recherche (section 3), avant de conclure sur les enseignements, limites et pistes d'amélioration (section 4) et de lister les packages utilisés en annexe (section 5).
+
+# Méthodologie de préparation des données
+
+## Import, exploration et nettoyage
+
+Avant toute transformation, nous avons vérifié les noms des `r n_brut_cols` colonnes et contrôlé les plages de valeurs. Le script lit en priorité la copie locale figée (`donnees/owid-co2-data.csv`) afin de garantir la reproductibilité stricte des résultats.
+
+Le fichier brut inclut `r fr_int(n_agregats_brut)` lignes dépourvues de code `iso_code` valide : il s'agit d'agrégats continentaux ou économiques (*World*, *Africa*, *Europe*, groupes de revenus) ainsi que de territoires ou flux spécifiques (*Kosovo*, *International aviation*, *International shipping*). Nous les avons écartés des analyses par pays afin d'éviter tout double comptage, tout en conservant la série `World` dans une table séparée servant de référence mondiale.
+
+Nous avons restreint la fenêtre temporelle à la période **`r annee_debut`–`r annee_fin`**. Le choix de **`r annee_fin`** comme année finale s'explique par la disponibilité du PIB : c'est la dernière année où `gdp` est renseigné de manière étendue (`r n_corr_2022` pays disponibles pour l'analyse croisée PIB–$\text{CO}_2$). Après filtrage, la base de travail réunit **`r fr_int(n_lignes_nettoyees)` observations** couvrant **`r n_pays_nettoyes` pays**.
+
+## Traitement des valeurs manquantes et décomposition par source
+
+Aucune valeur n'a été inventée ou interpolée. Le tableau suivant récapitule la part de valeurs manquantes (`NA`) et la règle appliquée à chaque variable d'analyse.
+
+```{r tab-na, results='asis'}
+df_na <- t_na_trait %>%
+  mutate(
+    part_na_pct = paste0(fr(part_na_pct, 1), " %"),
+    nb_na = fr_int(nb_na)
+  )
+tab_grille(
+  df_na,
+  caption = "Bilan et traitement des valeurs manquantes sur les variables d'analyse (1960–2022).",
+  col_spec = "|>{\\ttfamily\\raggedright\\arraybackslash}p{3.0cm}|>{\\raggedleft\\arraybackslash}p{1.6cm}|>{\\raggedleft\\arraybackslash}p{1.8cm}|>{\\raggedright\\arraybackslash}p{7.8cm}|",
+  col_names = c("Variable", "Nb NA", "Part NA", "Traitement retenu")
+)
+```
+
+Pour les indicateurs principaux (`co2`, `co2_per_capita`, `population`, `gdp`), les `NA` sont conservés tels quels et simplement exclus des calculs concernés (`na.rm = TRUE` ou filtrage des observations sans PIB). En revanche, pour la décomposition par source (`coal_co2`, `oil_co2`, `gas_co2`, `cement_co2`, `flaring_co2`), un `NA` traduit l'absence d'émission déclarée pour cette filière ; ces `NA` sont donc traités comme `0` uniquement lors du calcul des parts par source. Ce choix est vérifié empiriquement : en additionnant les quatre sources étudiées plus le torchage (`flaring_co2`) et les autres industries (`other_industry_co2`), la somme reconstitue le total `co2` avec un **écart médian de `r fr(ecart_sources$ecart_median, 2)` Mt** et un écart inférieur à **`r fr(seuil_ecart_mt, 1)` Mt pour `r fr(ecart_sources$part_ecart_faible, 0)` %** des lignes.
+
+Pour le graphique du mix tunisien, deux précisions s'imposent :
+
+- le **charbon** présente uniquement deux valeurs résiduelles positives après `r annee_charbon_ref`, enregistrées en **`r charbon_res$year[1]`** (`r fr(charbon_res$coal_co2[1], 2)` Mt) et en **`r charbon_res$year[2]`** (`r fr(charbon_res$coal_co2[2], 2)` Mt), avant de retomber à zéro ;
+- la catégorie **« Autres »** regroupe les postes résiduels d'OWID (torchage et autres industries), calculés par différence entre le total `co2` et la somme charbon + pétrole + gaz + ciment.
+
+## Groupes géographiques et périmètres d'analyse
+
+Les `r n_pays_nettoyes` pays ont été recodés en quatre groupes exclusifs : **Tunisie** (pays unique, `r nrow(t_tunisie)` observations annuelles), **Maghreb** (`r sum(t_comp$groupe == "Maghreb")` pays : Algérie, Maroc, Libye, Mauritanie), **Méditerranée** (`r length(pays_mediterranee)` pays riverains : Égypte, Espagne, France, Italie, Grèce, Turquie, Liban, Israël, Syrie, Albanie, Monténégro, Croatie, Bosnie-Herzégovine, Slovénie, Malte, Chypre) et **Reste du monde** (`r t_grp$n_pays[t_grp$groupe == "Reste du monde"]` pays avec $\text{CO}_2$/hab renseigné en `r annee_fin`). Pour les figures 2 et 4 consacrées au pourtour méditerranéen (`r n_pays_med` pays), la Mauritanie est exclue car elle n'a pas de façade méditerranéenne.
+
+L'extrait ci-dessous montre comment chaque pays est affecté à son groupe d'appartenance dans `projet_tunisie_co2.R`.
+
+\needspace{9\baselineskip}
+**Extrait 1 : recodage des groupes**
+
+```{r extrait-1-groupes, echo=TRUE, eval=FALSE}
+pays <- pays %>% mutate(
+  groupe = case_when(
+    country == "Tunisia"            ~ "Tunisie",
+    country %in% pays_maghreb       ~ "Maghreb",
+    country %in% pays_mediterranee  ~ "Méditerranée",
+    TRUE                            ~ "Reste du monde"
+  )
+)
+```
+
+## Variables dérivées et seuils de classification
+
+Nous avons créé quatorze variables dérivées, dont les principales sont résumées ci-dessous. Pour `classe_co2`, deux seuils justifiés sont retenus : **`r seuil_faible_co2` t/hab** (niveau typique d'une faible consommation énergétique) et la **moyenne mondiale de `r annee_fin`** (**`r fr(seuil_monde_2022, 2)` t/hab**).
+
+```{r tab-variables, results='asis'}
+df_vars <- tibble(
+  nom = c("pib_hab", "co2_charbon, co2_petrole, co2_gaz, co2_ciment",
+          "var_co2_pct", "decennie", "classe_co2",
+          "au_dessus_monde", "part_fossiles", "ratio_tunisie_monde"),
+  definition = c(
+    "PIB par habitant = gdp / population (USD internationaux 2011 PPA)",
+    "Émissions par source avec NA remplacés par 0 uniquement pour le calcul du mix",
+    "Variation annuelle en % des émissions totales par pays (NA si année précédente nulle)",
+    "Décennie d'observation ordonnée de 1960s à 2020s",
+    paste0("Classe de CO2/hab : Faible (< 1 t), Moyenne (1 à ", fr(seuil_monde_2022, 2), " t), Élevée (> ", fr(seuil_monde_2022, 2), " t)"),
+    "Indicateur booléen vrai si co2_per_capita dépasse la moyenne mondiale de l'année",
+    "Part des énergies fossiles = (charbon + pétrole + gaz) / co2 total",
+    "Ratio entre le CO2/hab de la Tunisie et la moyenne mondiale de la même année"
+  ),
+  type = c("Numérique", "Numérique", "Numérique", "Facteur ordonné",
+           "Facteur ordonné", "Booléen", "Numérique", "Numérique")
+)
+tab_grille(
+  df_vars,
+  caption = "Principales variables dérivées construites pour l'analyse.",
+  col_spec = "|>{\\ttfamily\\raggedright\\arraybackslash}p{4.0cm}|>{\\raggedright\\arraybackslash}p{7.8cm}|>{\\raggedright\\arraybackslash}p{2.4cm}|",
+  col_names = c("Nom", "Définition", "Type")
+)
+```
+
+## Fonctions personnalisées, boucles et agrégation
+
+Trois fonctions personnalisées structurent les calculs répétitifs : `classify_emissions(x)` classe une série d'émissions par habitant selon les seuils `` `r seuil_faible_co2` t `` et `` `r fr(seuil_eleve_fn, 1)` t `` (vérifié à l'identique sur `classe_co2`), `compare_country(df, nom_pays)` synthétise pour un pays donné les niveaux initial et final, le pic et la croissance annuelle moyenne composée, et `growth_rate(x)` calcule les variations annuelles. L'extrait suivant présente la définition de `growth_rate(x)`.
+
+**Extrait 2 : fonction personnalisée `growth_rate()`**
+
+```{r extrait-2-growth-rate, echo=TRUE, eval=FALSE}
+#     Calcule la variation annuelle en % d'une série ordonnée dans le temps.
+#     Le premier élément vaut NA (pas d'année précédente) et une année à 0
+#     est renvoyée en NA pour éviter une division par zéro.
+growth_rate <- function(x) {
+  precedent <- dplyr::lag(x)
+  ifelse(!is.na(precedent) & precedent > 0 & !is.na(x) & x > 0,
+         (x / precedent - 1) * 100,
+         NA_real_)
+}
+```
+
+Pour automatiser les comparaisons, une boucle `for` applique `compare_country()` aux onze pays cibles du Maghreb et de la Méditerranée (auxquels s'ajoute `World`), et `split()` combiné à `lapply()` agrège la série tunisienne par décennie.
+
+**Extrait 3 : boucle `for` sur les pays et `split()` + `lapply()` par décennie**
+
+```{r extrait-3-boucle-lapply, echo=TRUE, eval=FALSE}
+resultats_boucle <- vector("list", length(pays_cibles))
+for (i in seq_along(pays_cibles)) {
+  resultats_boucle[[i]] <- compare_country(pays, pays_cibles[i])
+}
+par_decennie <- split(tunisie, tunisie$decennie)
+tableau_decennies <- lapply(par_decennie, function(d) {
+  tibble(
+    decennie = as.character(d$decennie[1]),
+    n_annees = nrow(d),
+    co2_moyen_mt = moy(d$co2),
+    co2_hab_moyen = moy(d$co2_per_capita),
+    pib_hab_moyen = moy(d$pib_hab),
+    croissance_moyenne_pct = moy(d$var_co2_pct),
+    part_fossiles_moyenne = moy(d$part_fossiles)
+  )
+}) %>% bind_rows()
+```
+
+\FloatBarrier
+
+# Analyses et graphiques
+
+## Évolution des émissions de la Tunisie et comparaison régionale
+
+Entre `r annee_debut` et `r annee_fin`, les émissions totales de la Tunisie ont été multipliées par près de dix-neuf, passant de **`r fr(co2_tot_tn_1960, 2)` Mt** à **`r fr(co2_tot_tn_2022, 2)` Mt**. Par habitant, elles sont passées de **`r fr(co2_hab_tn_1960, 2)` t** à **`r fr(co2_hab_tn_2022, 2)` t**, après un sommet atteint en **`r pic_tn_annee`** à **`r fr(pic_tn_val, 2)` t/hab**. Le ratio par rapport à la moyenne mondiale est ainsi passé de `r fr(ratio_tn_1960, 2)` en `r annee_debut` à **`r fr(ratio_tn_2022, 2)`** en `r annee_fin` (soit `r fr(100 * ratio_tn_2022, 0)` % de la moyenne mondiale).
+
+```{r tab-ind-tunisie, results='asis'}
+df_ind <- t_ind %>%
+  mutate(valeur_fmt = if_else(
+    indicateur == "Année du pic",
+    as.character(round(valeur, 0)),
+    fr(valeur, 2)
+  )) %>%
+  select(indicateur, valeur_fmt)
+tab_grille(
+  df_ind,
+  caption = "Indicateurs clés de la Tunisie (1960–2022).",
+  col_spec = "|>{\\raggedright\\arraybackslash}p{8.5cm}|>{\\raggedleft\\arraybackslash}p{3.5cm}|",
+  col_names = c("Indicateur", "Valeur")
+)
+```
+
+```{r fig1, fig.cap=paste0("Évolution du CO2 par habitant en Tunisie et chez ses voisins depuis ", annee_debut, " (Source : Our World in Data, données téléchargées le ", date_donnees, ").")}
+knitr::include_graphics("figures/01_co2_hab_tunisie_vs_voisins.png")
+```
+
+La figure 1 met en évidence une progression régulière des émissions tunisiennes jusqu'au pic de `r pic_tn_annee` (`r fr(pic_tn_val, 2)` t/hab), suivie d'un léger repli de `r fr(ecart_pic_2022_tn, 2)` t/hab (-`r fr(ecart_pic_2022_pct, 1)` %) pour atteindre `r fr(co2_hab_tn_2022, 2)` t/hab en `r annee_fin`. La Tunisie reste nettement en dessous de la moyenne mondiale (`r fr(seuil_monde_2022, 2)` t/hab en `r annee_fin`), de la Libye (`r fr(val_pays("Libye", "co2_hab_final"), 2)` t/hab) et de l'Algérie (`r fr(val_pays("Algérie", "co2_hab_final"), 2)` t/hab). Elle se maintient en revanche au-dessus de l'Égypte (`r fr(val_pays("Égypte", "co2_hab_final"), 2)` t/hab) et du Maroc (`r fr(val_pays("Maroc", "co2_hab_final"), 2)` t/hab).
+
+```{r tab-comp-pays, results='asis'}
+df_comp <- t_comp %>%
+  transmute(
+    nom_fr,
+    groupe,
+    co2_tot = fr(co2_total_final, 1),
+    hab_deb = fr(co2_hab_debut, 2),
+    hab_fin = fr(co2_hab_final, 2),
+    pib_fin = fr_int(pib_hab_final),
+    pic = paste0(annee_pic, " (", fr(pic_co2_hab, 2), ")"),
+    croiss = paste0(fr(croissance_annuelle_pct, 2), " %")
+  )
+tab_grille(
+  df_comp,
+  caption = "Comparaison synthétique des pays cibles et du monde (1960–2022, boucle for).",
+  col_spec = "|>{\\raggedright\\arraybackslash}p{2.1cm}|>{\\raggedright\\arraybackslash}p{2.5cm}|>{\\raggedleft\\arraybackslash}p{1.4cm}|>{\\raggedleft\\arraybackslash}p{1.3cm}|>{\\raggedleft\\arraybackslash}p{1.3cm}|>{\\raggedleft\\arraybackslash}p{1.7cm}|>{\\raggedleft\\arraybackslash}p{2.2cm}|>{\\raggedleft\\arraybackslash}p{1.5cm}|",
+  col_names = c("Pays", "Groupe", "CO2 2022 (Mt)", "1960 (t/hab)", "2022 (t/hab)", "PIB/hab 2022", "Pic (t/hab)", "Croiss./an"),
+  font_cmd = "\\footnotesize"
+)
+```
+
+À l'échelle du pourtour méditerranéen entre `r annee_ref` et `r annee_fin`, le tableau comparatif et le graphique en haltères ci-dessous révèlent deux dynamiques opposées entre rive nord et rive sud.
+
+```{r fig4, fig.cap=paste0("Évolution du CO2 par habitant entre ", annee_ref, " et ", annee_fin, " sur le pourtour méditerranéen (Source : Our World in Data, données téléchargées le ", date_donnees, ").")}
+knitr::include_graphics("figures/04_halteres_1990_2022.png")
+```
+
+Sur les `r n_fig4` pays du pourtour méditerranéen observés à ces deux dates, `r n_baisse_fig4` enregistrent une baisse de leurs émissions par habitant depuis `r annee_ref` (avec les plus forts reculs pour `r paste(liste_baisse_fig4[1:4], collapse = ", ")`). À l'inverse, `r n_hausse_fig4` pays affichent une hausse sur la période (`r paste(liste_hausse_fig4, collapse = ", ")`). Malgré cette progression, la Tunisie demeure sous le seuil de la moyenne mondiale (`r fr(seuil_monde_2022, 2)` t/hab).
+
+```{r tab-groupes, results='asis'}
+df_grp <- t_grp_complet %>%
+  transmute(
+    groupe,
+    n_pays = fr_int(n_pays),
+    moy = fr(moyenne, 2),
+    med = fr(mediane, 2),
+    sd_val = ifelse(is.na(ecart_type), "—", fr(ecart_type, 2)),
+    min_v = fr(minimum, 2),
+    max_v = fr(maximum, 2),
+    part_sup = paste0(fr(part_au_dessus_pct, 1), " %")
+  )
+tab_grille(
+  df_grp,
+  caption = "Statistiques descriptives du CO2 par habitant en 2022 selon le groupe de pays.",
+  col_spec = "|>{\\raggedright\\arraybackslash}p{2.5cm}|>{\\raggedleft\\arraybackslash}p{1.0cm}|>{\\raggedleft\\arraybackslash}p{1.4cm}|>{\\raggedleft\\arraybackslash}p{1.4cm}|>{\\raggedleft\\arraybackslash}p{1.6cm}|>{\\raggedleft\\arraybackslash}p{1.6cm}|>{\\raggedleft\\arraybackslash}p{1.6cm}|>{\\raggedleft\\arraybackslash}p{1.9cm}|",
+  col_names = c("Groupe", "Pays", "Moyenne", "Médiane", "Écart-type", "Minimum", "Maximum", "> Monde"),
+  font_cmd = "\\small"
+)
+```
+
+```{r fig5, fig.cap=paste0("Distribution du CO2 par habitant en ", annee_fin, " par groupe de pays, la Tunisie figurant en point unique (Source : Our World in Data, données téléchargées le ", date_donnees, ").")}
+knitr::include_graphics("figures/05_distribution_groupes.png")
+```
+
+En `r annee_fin`, les émissions par habitant s'étendent mondialement de `r fr(min_2022, 2)` t à `r fr(max_2022, 1)` t (figure 3). Représentée isolément comme pays unique à `r fr(co2_hab_tn_2022, 2)` t/hab, la Tunisie se situe en dessous de la médiane du Maghreb (`r fr(t_grp$mediane[t_grp$groupe == "Maghreb"], 2)` t/hab), nettement sous celle de la Méditerranée (`r fr(t_grp$mediane[t_grp$groupe == "Méditerranée"], 2)` t/hab) et légèrement sous la médiane du reste du monde (`r fr(t_grp$mediane[t_grp$groupe == "Reste du monde"], 2)` t/hab). La dispersion est maximale dans le reste du monde, tandis que la moitié des pays méditerranéens dépassent la moyenne mondiale.
+
+```{r fig6, fig.cap=paste0("Carte de chaleur du CO2 par habitant moyen par décennie sur le pourtour méditerranéen (Source : Our World in Data, données téléchargées le ", date_donnees, ").")}
+knitr::include_graphics("figures/06_heatmap_mediterranee.png")
+```
+
+La carte de chaleur (figure 4) résume l'ensemble de la période par décennie sur les `r n_pays_med` pays du pourtour méditerranéen. La France atteint son maximum décennal dès les années `r dec_sans_s(pic_dec_france$dec)` (`r fr(pic_dec_france$m, 2)` t/hab), la Libye dans les années `r dec_sans_s(pic_dec_libye$dec)` (`r fr(pic_dec_libye$m, 2)` t/hab), tandis que l'Italie culmine dans les années `r dec_sans_s(pic_dec_italie$dec)` (`r fr(pic_dec_italie$m, 2)` t/hab), l'Espagne dans les années `r dec_sans_s(pic_dec_espagne$dec)` (`r fr(pic_dec_espagne$m, 2)` t/hab) et la Grèce dans les années `r dec_sans_s(pic_dec_grece$dec)` (`r fr(pic_dec_grece$m, 2)` t/hab) avant de reculer. Encadrée en rouge, la Tunisie conserve un profil intermédiaire ; en `r annee_fin`, le pays le plus émetteur du pourtour méditerranéen hors Tunisie est **`r pays_med_max_fr`** (`r fr(co2_med_max_fin, 2)` t/hab), soit **`r fr(ratio_med_max_fin, 1)` fois** le niveau tunisien.
+
+\FloatBarrier
+
+## Lien entre développement économique et émissions de CO2
+
+```{r fig2, fig.cap=paste0("Trajectoire conjointe du PIB par habitant et du CO2 par habitant de la Tunisie depuis ", annee_debut, " (Source : Our World in Data, données téléchargées le ", date_donnees, ").")}
+knitr::include_graphics("figures/02_trajectoire_pib_co2_tunisie.png")
+```
+
+La trajectoire tunisienne (figure 5) montre une relation globalement croissante entre richesse et émissions par habitant. Entre `r annee_debut` et `r annee_fin`, le PIB par habitant passe de `r fr_int(pib_hab_tn_1960)` USD à `r fr_int(pib_hab_tn_2022)` USD, tandis que les émissions par habitant progressent de `r fr(co2_hab_tn_1960, 2)` t jusqu'au pic de `r fr(pic_tn_val, 2)` t atteint en `r pic_tn_annee` (pour un PIB par habitant de `r fr_int(pib_hab_tn_pic)` USD). Depuis `r pic_tn_annee`, les deux indicateurs se replient légèrement en formant un plateau en fin de période.
+
+```{r tab-corr, results='asis'}
+df_corr <- t_corr %>%
+  transmute(
+    methode,
+    coefficient = fr(coefficient, 3),
+    n_pays = fr_int(n_pays)
+  )
+tab_grille(
+  df_corr,
+  caption = "Corrélations transversales entre PIB par habitant et CO2 par habitant en 2022.",
+  col_spec = "|>{\\raggedright\\arraybackslash}p{5.5cm}|>{\\raggedleft\\arraybackslash}p{3.0cm}|>{\\raggedleft\\arraybackslash}p{2.5cm}|",
+  col_names = c("Méthode", "Coefficient", "Pays (n)")
+)
+```
+
+```{r fig7, fig.cap=paste0("Relation entre PIB par habitant et CO2 par habitant dans le monde en ", annee_fin, " (Source : Our World in Data, données téléchargées le ", date_donnees, ").")}
+knitr::include_graphics("figures/07_bulles_pib_co2_2022.png")
+```
+
+À l'échelle des `r n_corr_2022` pays renseignés en `r annee_fin` (figure 6), la relation entre niveau de vie et émissions est fortement positive, avec un coefficient de corrélation linéaire **r = `r fr(r_pearson_log, 2)`** en échelle logarithmique (`r fr(r_spearman, 3)` selon le rang de Spearman). La Tunisie se situe dans la partie intermédiaire du nuage (`r fr_int(pib_hab_tn_2022)` USD et `r fr(co2_hab_tn_2022, 2)` t/hab), sous la ligne de la moyenne mondiale (`r fr(seuil_monde_2022, 2)` t/hab) et loin des pays les plus émetteurs étiquetés sur le graphique (Qatar, États-Unis).
+
+\FloatBarrier
+
+## Répartition des émissions par source et trajectoire énergétique
+
+```{r tab-decennies, results='asis'}
+df_dec <- t_dec %>%
+  transmute(
+    decennie,
+    n_annees = as.character(n_annees),
+    co2_moy = fr(co2_moyen_mt, 2),
+    hab_moy = fr(co2_hab_moyen, 2),
+    pib_moy = fr_int(pib_hab_moyen),
+    croiss = paste0(fr(croissance_moyenne_pct, 2), " %"),
+    foss = paste0(fr(100 * part_fossiles_moyenne, 1), " %")
+  )
+tab_grille(
+  df_dec,
+  caption = "Évolution décennale des indicateurs tunisiens (split + lapply).",
+  col_spec = "|>{\\raggedright\\arraybackslash}p{1.8cm}|>{\\raggedleft\\arraybackslash}p{1.3cm}|>{\\raggedleft\\arraybackslash}p{2.1cm}|>{\\raggedleft\\arraybackslash}p{2.1cm}|>{\\raggedleft\\arraybackslash}p{2.2cm}|>{\\raggedleft\\arraybackslash}p{2.1cm}|>{\\raggedleft\\arraybackslash}p{2.1cm}|",
+  col_names = c("Décennie", "Années", "CO2 moy. (Mt)", "CO2/hab (t)", "PIB/hab (USD)", "Croiss./an", "Part fossiles"),
+  font_cmd = "\\small"
+)
+```
+
+```{r tab-sources, results='asis'}
+df_src <- t_src %>%
+  transmute(
+    decennie,
+    n_annees = as.character(n_annees),
+    total = fr(total, 1),
+    charbon = paste0(fr(Charbon_pct, 1), " %"),
+    petrole = paste0(fr(Pétrole_pct, 1), " %"),
+    gaz = paste0(fr(Gaz_pct, 1), " %"),
+    ciment = paste0(fr(Ciment_pct, 1), " %"),
+    autres = paste0(fr(Autres_pct, 1), " %")
+  )
+tab_grille(
+  df_src,
+  caption = "Répartition des émissions tunisiennes par source et par décennie (en % du total).",
+  col_spec = "|>{\\raggedright\\arraybackslash}p{1.8cm}|>{\\raggedleft\\arraybackslash}p{1.2cm}|>{\\raggedleft\\arraybackslash}p{1.8cm}|>{\\raggedleft\\arraybackslash}p{1.7cm}|>{\\raggedleft\\arraybackslash}p{1.7cm}|>{\\raggedleft\\arraybackslash}p{1.6cm}|>{\\raggedleft\\arraybackslash}p{1.7cm}|>{\\raggedleft\\arraybackslash}p{1.7cm}|",
+  col_names = c("Décennie", "Années", "Total (Mt)", "Charbon", "Pétrole", "Gaz", "Ciment", "Autres"),
+  font_cmd = "\\small"
+)
+```
+
+```{r fig3, fig.cap=paste0("Part des différentes sources dans les émissions tunisiennes de CO2 par décennie (Source : Our World in Data, données téléchargées le ", date_donnees, ").")}
+knitr::include_graphics("figures/03_mix_sources_tunisie.png")
+```
+
+La figure 7 et les tableaux décennaux mettent en évidence une transition énergétique nette vers le gaz naturel, tout en soulignant la persistance de la dépendance fossile (`r fr(part_foss_tn_2022, 2)` % en `r annee_fin`). En distinguant les **parts par décennie** des **parts observées à des années précises** :
+
+- **par décennie**, la part du pétrole recule de **`r fr(t_src$Pétrole_pct[t_src$decennie == "1960s"], 1)` %** dans les années 1960 à **`r fr(t_src$Pétrole_pct[t_src$decennie == "2020s"], 1)` %** sur `r annee_debut_2020`–`r annee_fin`, tandis que le gaz naturel progresse de **`r fr(t_src$Gaz_pct[t_src$decennie == "1960s"], 1)` %** à **`r fr(t_src$Gaz_pct[t_src$decennie == "2020s"], 1)` %** ;
+- **sur deux années ponctuelles** (`r annee_ref` et `r annee_fin`), la part du gaz passe de **`r fr(part_gaz_1990, 0)` %** à **`r fr(part_gaz_2022, 0)` %**, celle du pétrole diminue de **`r fr(part_petrole_1990, 0)` %** à **`r fr(part_petrole_2022, 0)` %**, et le ciment représente **`r fr(part_ciment_2022, 1)` %** des émissions tunisiennes en `r annee_fin`.
+
+\FloatBarrier
+
+# Conclusion
+
+En réponse à la problématique, la Tunisie occupe une **position intermédiaire et relativement modérée** : ses émissions par habitant restent nettement inférieures à la moyenne mondiale ainsi qu'à celles de `r n_med_sup_tn_2022` pays sur `r n_med_hors_tn` du pourtour méditerranéen (hors Tunisie), mais supérieures à celles du Maroc et de l'Égypte, tandis que sa trajectoire énergétique est marquée par un basculement progressif du pétrole vers le gaz naturel.
+
+Quatre constats chiffrés résument cette analyse :
+
+1. Entre `r annee_debut` et `r annee_fin`, les émissions tunisiennes par habitant sont passées de `r fr(co2_hab_tn_1960, 2)` t à **`r fr(co2_hab_tn_2022, 2)` t** (`r fr(co2_tot_tn_2022, 2)` Mt au total), soit **`r fr(100 * ratio_tn_2022, 0)` %** de la moyenne mondiale (`r fr(seuil_monde_2022, 2)` t/hab), après un pic à `r fr(pic_tn_val, 2)` t/hab en `r pic_tn_annee`.
+2. Sur le pourtour méditerranéen en `r annee_fin`, `r n_baisse_fig4` pays sur `r n_fig4` ont réduit leurs émissions depuis `r annee_ref`, et le pays le plus émetteur hors Tunisie (`r pays_med_max_fr`) émet **`r fr(ratio_med_max_fin, 1)` fois** plus par habitant que la Tunisie.
+3. Les énergies fossiles représentent encore **`r fr(part_foss_tn_2022, 2)` %** des émissions tunisiennes en `r annee_fin`, mais la substitution du pétrole par le gaz naturel fait passer la part décennale du gaz de `r fr(t_src$Gaz_pct[t_src$decennie == "1960s"], 1)` % (`1960s`) à **`r fr(t_src$Gaz_pct[t_src$decennie == "2020s"], 1)` %** (`r annee_debut_2020`–`r annee_fin`).
+4. En `r annee_fin`, la relation entre PIB par habitant et $\mathrm{CO}_2$ par habitant est fortement positive ($r = `r fr(r_pearson_log, 2)`$ en échelle $\log_{10}$ sur `r n_corr_2022` pays).
+
+**Limites de l'étude :** le PIB est mesuré en **dollars internationaux de 2011 (PPA)** et reste manquant pour `r fr(t_na_trait$part_na_pct[t_na_trait$variable == "gdp"], 1)` % des observations historiques, ce qui a imposé d'arrêter la fenêtre d'analyse en **`r annee_fin`**. De plus, les émissions analysées sont territoriales (production) et ne reflètent pas les émissions importées. Enfin, **la corrélation $r = `r fr(r_pearson_log, 2)`$ en échelle logarithmique décrit une association statistique transversale entre pays en `r annee_fin` et ne prouve en aucun cas une relation de causalité** entre croissance et émissions.
+
+**Pistes d'amélioration :** ce travail pourrait être prolongé en intégrant l'empreinte carbone basée sur la consommation (`consumption_co2`), la part des énergies renouvelables dans la production électrique tunisienne ainsi qu'une modélisation de l'intensité carbone du PIB dans le temps.
+
+# Annexe : packages utilisés
+
+```{r tab-annexe, results='asis'}
+pkgs <- c("tidyverse", "dplyr", "ggplot2", "tidyr", "readr",
+          "scales", "ggrepel", "patchwork", "rmarkdown", "knitr", "tinytex")
+roles <- c(
+  "Méta-package regroupant les outils de science des données",
+  "Filtrage, recodage, variables dérivées et agrégations",
+  "Production des sept graphiques du rapport",
+  "Mise en forme longue/large des séries par source et année",
+  "Import CSV rapide et export UTF-8 avec BOM pour Excel",
+  "Formatage des axes, pourcentages et séparateurs de milliers",
+  "Étiquetage direct des courbes et nuages de points sans chevauchement",
+  "Composition de la planche de synthèse multi-graphiques",
+  "Compilation du document R Markdown en rapport PDF",
+  "Insertion des figures et mise en forme des tableaux",
+  "Distribution LaTeX utilisée pour générer le PDF"
+)
+versions <- vapply(pkgs, function(p) as.character(packageVersion(p)), character(1))
+df_pkg <- tibble(Package = pkgs, Version = versions, Role = roles)
+
+tab_grille(
+  df_pkg,
+  caption = "Packages R mobilisés pour l'analyse et la génération du rapport.",
+  col_spec = "|>{\\ttfamily\\raggedright\\arraybackslash}p{2.8cm}|>{\\raggedleft\\arraybackslash}p{2.0cm}|>{\\raggedright\\arraybackslash}p{9.4cm}|",
+  col_names = c("Package", "Version", "Rôle dans le projet"),
+  font_cmd = "\\small"
+)
+```

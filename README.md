@@ -4,7 +4,7 @@ Projet universitaire d'analyse de données en R (DS1).
 
 ## Fichier principal
 
-`Projet_R_BAROUNI_RAHMA.R` — script unique, découpé en 11 sections numérotées :
+`projet_tunisie_co2.R` — script unique, découpé en 11 sections numérotées :
 
 | Section | Contenu |
 |---|---|
@@ -25,13 +25,13 @@ Projet universitaire d'analyse de données en R (DS1).
 Ouvrir le dossier comme projet dans RStudio, puis :
 
 ```r
-source("Projet_R_BAROUNI_RAHMA.R")
+source("projet_tunisie_co2.R")
 ```
 
 ou en ligne de commande, depuis ce dossier :
 
 ```
-Rscript Projet_R_BAROUNI_RAHMA.R
+Rscript projet_tunisie_co2.R
 ```
 
 Le script lit en priorité la copie locale figée `donnees/owid-co2-data.csv` si
@@ -41,7 +41,7 @@ enregistre dans `donnees/`.
 
 ## Notebook R Markdown
 
-`Projet_R_BAROUNI_RAHMA.Rmd` est la version notebook du projet : il reprend
+`projet_tunisie_co2.Rmd` est la version notebook du projet : il reprend
 **exactement le même code**, section par section (1 à 11), sans aucune
 modification du script `.R`, et ajoute le texte de présentation, la méthodologie,
 l'affichage des 8 figures et la conclusion.
@@ -49,18 +49,18 @@ l'affichage des 8 figures et la conclusion.
 Pour le produire (HTML autonome, images incluses) :
 
 ```r
-rmarkdown::render("Projet_R_BAROUNI_RAHMA.Rmd")
+rmarkdown::render("projet_tunisie_co2.Rmd")
 ```
 
 Le knit régénère aussi `figures/` et `tables/`, puis écrit
-`Projet_R_BAROUNI_RAHMA.html`.
+`projet_tunisie_co2.html`.
 
 ## Sorties
 
 - `figures/` : 8 fichiers PNG, 300 dpi, prêts à être insérés dans le rapport.
 - `tables/` : 9 fichiers CSV (UTF-8 avec BOM, ouvrables directement dans Excel).
 - `donnees/` : copie locale du fichier source OWID.
-- `Projet_R_BAROUNI_RAHMA.html` : notebook knit (code, méthodologie, figures).
+- `projet_tunisie_co2.html` : notebook knit (code, méthodologie, figures).
 
 ## Source des données
 
