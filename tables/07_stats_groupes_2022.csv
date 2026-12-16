@@ -1,0 +1,5 @@
+﻿"groupe","n_pays","moyenne","mediane","minimum","maximum","n_au_dessus_monde","part_au_dessus_pct"
+"Tunisie",1,2.53,2.53,2.53,2.53,0,0
+"Maghreb",4,3.18,3.05,1.12,5.5,1,25
+"Méditerranée",16,4.39,4.66,1.22,7.01,8,50
+"Reste du monde",197,4.65,2.91,0.06,35.77,67,34.01
